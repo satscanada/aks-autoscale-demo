@@ -1,0 +1,52 @@
+---
+# EnvoyFilter: exposes a clean, workload-scoped concurrent-requests gauge
+# for the demo-crud-app pods.
+#
+# How it works:
+#   Istio injects an Envoy sidecar into every pod. The inbound HTTP Connection
+#   Manager (HCM) tracks `downstream_rq_active` — a real-time gauge of how many
+#   HTTP requests are currently being processed by this pod.
+#
+#   By default the HCM stat_prefix is "inbound_0.0.0.0_3000", which surfaces
+#   the metric as:
+#       envoy_http_inbound_0_0_0_0_3000_downstream_rq_active
+#
+#   This patch renames the stat_prefix to "demo_crud_app_inbound", producing:
+#       envoy_http_demo_crud_app_inbound_downstream_rq_active
+#
+#   Prometheus already scrapes this endpoint via the pod annotations:
+#       prometheus.io/scrape: "true"
+#       prometheus.io/port:   "15020"
+#       prometheus.io/path:   "/stats/prometheus"
+#   so no additional scrape configuration is required.
+#
+# Prerequisites:
+#   - Istio sidecar injection enabled on the demo-app namespace
+#       kubectl label namespace demo-app istio-injection=enabled
+#   - demo-app pods carry the annotations above (already set in demo-app.yaml)
+#
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: demo-crud-app-active-requests
+  namespace: demo-app
+spec:
+  # Apply only to demo-crud-app pods (server / inbound side)
+  workloadSelector:
+    labels:
+      app: demo-crud-app
+
+  configPatches:
+    - applyTo: NETWORK_FILTER
+      match:
+        # Target the inbound sidecar listener (server side)
+        context: SIDECAR_INBOUND
+        listener:
+          filterChain:
+            filter:
+              name: envoy.filters.network.http_connection_manager
+      patch:
+        # MERGE keeps all existing HCM settings; only stat_prefix is overwritten.
+        operation: MERGE
+        value:
+          stat_prefix: demo_crud_app_inbound

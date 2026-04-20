@@ -1,0 +1,101 @@
+---
+# KEDA ScaledObject: scales demo-crud-app based on CONCURRENT (active) HTTP
+# requests measured directly from the Envoy sidecar gauge.
+#
+# Metric source:
+#   envoy_http_demo_crud_app_inbound_downstream_rq_active
+#
+#   This is Envoy's real-time gauge of in-flight HTTP requests on the inbound
+#   sidecar of each demo-crud-app pod.  It is exposed at :15020/stats/prometheus
+#   and scraped by Prometheus via pod annotations.  The metric is enabled by the
+#   companion EnvoyFilter (manifests/istio/envoyfilter-active-requests.yaml).
+#
+# Scaling logic (KEDA AverageValue):
+#   KEDA divides the metric value by the number of current replicas and compares
+#   to the threshold:
+#       desired_replicas = ceil(total_concurrent_requests / threshold)
+#
+#   threshold: "5" → scale out when each pod handles > 5 concurrent requests.
+#   activationThreshold: "2" → do not activate the scaler until the cluster-wide
+#   concurrent request count exceeds 2 (prevents noisy scale events at idle).
+#
+# Behaviour tuning (mirrors the rate-based ScaledObject for consistency):
+#   scaleUp:   stabilize 30 s, add at most 2 pods per 30 s
+#   scaleDown: stabilize 120 s, remove at most 1 pod per 60 s
+#
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: demo-crud-app-concurrent-scaledobject
+  namespace: demo-app
+  annotations:
+    scaledobject.keda.sh/transfer-hpa-ownership: "true"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: demo-crud-app
+
+  minReplicaCount: 1
+  maxReplicaCount: 10
+
+  # How often KEDA polls Prometheus (seconds)
+  pollingInterval: 15
+
+  # Seconds to wait after metric drops below activationThreshold before scaling to min
+  cooldownPeriod: 60
+
+  advanced:
+    horizontalPodAutoscalerConfig:
+      # Use AverageValue so HPA divides total concurrent requests by replica count
+      # and compares to the threshold (5 concurrent requests / pod).
+      metrics:
+        - type: External
+          external:
+            metric:
+              name: s0-prometheus-demo_crud_app_concurrent_requests
+            target:
+              type: AverageValue
+              averageValue: "5"
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 30
+          policies:
+            - type: Pods
+              value: 2
+              periodSeconds: 30
+        scaleDown:
+          stabilizationWindowSeconds: 120
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 60
+
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc.cluster.local:9090
+
+        # Sum of active (in-flight) HTTP requests across all demo-crud-app pods.
+        # Sourced from Envoy's downstream_rq_active gauge, exposed with a clean
+        # stat_prefix by the companion EnvoyFilter.
+        #
+        # KEDA uses metricType: AverageValue by default for external metrics,
+        # so it automatically computes: total_value / current_replicas vs threshold.
+        query: |
+          sum(
+            envoy_http_demo_crud_app_inbound_downstream_rq_active{
+              namespace="demo-app"
+            }
+          )
+
+        # Scale out when average concurrent requests per pod exceeds 5
+        threshold: "5"
+
+        # Do not trigger scaling until the cluster-wide count exceeds 2
+        activationThreshold: "2"
+
+        # metricType AverageValue: KEDA divides total by replica count
+        metricType: AverageValue
+
+        namespace: demo-app

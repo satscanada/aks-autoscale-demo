@@ -10,7 +10,9 @@ A production-style demo that shows Kubernetes autoscaling in action on AKS — d
 1. **K6 Operator** generates a realistic load pattern (ramp up → peak → wind down) against a Node.js CRUD app
 2. **Istio** captures every request through its Envoy sidecar and exposes metrics on `:15020`
 3. **Prometheus** scrapes those Istio sidecar metrics every 15 seconds
-4. **KEDA** queries Prometheus for the per-second request rate and drives a Kubernetes HPA
+4. **KEDA** queries Prometheus and drives a Kubernetes HPA using two scaling strategies:
+   - **Request-rate scaling** — scales when average RPS per pod exceeds a threshold (`scaledobject-demo-app.yaml`)
+   - **Concurrent-request scaling** — scales when average in-flight requests per pod exceeds a threshold (`scaledobject-concurrent-requests.yaml`)
 5. **HPA** scales the Node.js Deployment from 1 → 10 pods as load increases, then back down as it drops
 6. **Grafana** shows the whole story: RPS, latency, HPA decisions, and pod count changes in real time
 
@@ -40,8 +42,12 @@ aks-autoscale-demo/
     │   ├── 03-prometheus-deploy.yaml       ← Prometheus deployment with remote-write receiver enabled
     │   └── 04-grafana.yaml                 ← Grafana with Prometheus datasource auto-provisioned
     │
+    ├── istio/
+    │   └── envoyfilter-active-requests.yaml ← EnvoyFilter: renames HCM stat_prefix to expose downstream_rq_active gauge
+    │
     ├── keda/
-    │   └── scaledobject-demo-app.yaml      ← KEDA ScaledObject (Prometheus trigger on Istio RPS)
+    │   ├── scaledobject-demo-app.yaml      ← KEDA ScaledObject (Prometheus trigger on Istio RPS)
+    │   └── scaledobject-concurrent-requests.yaml ← KEDA ScaledObject (concurrent / in-flight request gauge)
     │
     ├── k6-operator/
     │   ├── k6-testrun.yaml                 ← K6 TestRun CR (3 parallel workers)
@@ -139,10 +145,21 @@ curl -sL https://github.com/kedacore/keda/releases/download/v2.16.0/keda-2.16.0.
 kubectl apply --server-side -f downloads/keda-2.16.0.yaml
 ```
 
-### 6 — Apply the ScaledObject
+### 6 — Apply the Istio EnvoyFilter and ScaledObjects
+
+The EnvoyFilter patches the Envoy sidecar to expose a clean `downstream_rq_active` gauge needed for concurrent-request scaling:
 
 ```bash
-kubectl apply -f manifests/keda/scaledobject-demo-app.yaml
+# Istio EnvoyFilter (must be applied before the concurrent-request ScaledObject)
+kubectl apply -f manifests/istio/envoyfilter-active-requests.yaml
+
+# Restart pods so Envoy picks up the patched stat_prefix
+kubectl rollout restart deployment/demo-crud-app -n demo-app
+kubectl rollout status deployment/demo-crud-app -n demo-app
+
+# KEDA ScaledObjects — apply one or both
+kubectl apply -f manifests/keda/scaledobject-demo-app.yaml             # RPS-based
+kubectl apply -f manifests/keda/scaledobject-concurrent-requests.yaml  # Concurrent-request-based
 ```
 
 ### 7 — Run the load test
@@ -210,7 +227,9 @@ See `INSTALL-GUIDE.md` Sections 4 and 7 for K6 Operator and KEDA respectively.
 
 ## Scaling Parameters
 
-Defined in `manifests/keda/scaledobject-demo-app.yaml`:
+### RPS-based ScaledObject (`scaledobject-demo-app.yaml`)
+
+Scales on the **request rate** (requests per second) measured from `istio_requests_total`.
 
 | Parameter | Value | Effect |
 |---|---|---|
@@ -222,6 +241,24 @@ Defined in `manifests/keda/scaledobject-demo-app.yaml`:
 | `cooldownPeriod` | 60s | Idle time before considering scale-in |
 | Scale-up stabilisation | 30s | Prevents thrashing on short spikes |
 | Scale-down stabilisation | 120s | Ensures scale-in is gradual |
+
+### Concurrent-request ScaledObject (`scaledobject-concurrent-requests.yaml`)
+
+Scales on **in-flight (concurrent) HTTP requests** measured from Envoy's `downstream_rq_active` gauge, exposed via the companion EnvoyFilter.
+
+| Parameter | Value | Effect |
+|---|---|---|
+| `minReplicaCount` | 1 | Always keep at least 1 pod running |
+| `maxReplicaCount` | 10 | Hard ceiling on pod count |
+| `threshold` | 5 concurrent req/pod | Scale out when average concurrent requests per pod exceeds this |
+| `activationThreshold` | 2 concurrent req | Don't activate KEDA until total in-flight count exceeds this |
+| `metricType` | AverageValue | KEDA divides total gauge value by replica count before comparing |
+| `pollingInterval` | 15s | How often KEDA queries Prometheus |
+| `cooldownPeriod` | 60s | Idle time before considering scale-in |
+| Scale-up stabilisation | 30s | Prevents thrashing on short spikes |
+| Scale-down stabilisation | 120s | Ensures scale-in is gradual |
+
+> **Which one to use?** RPS-based scaling reacts to throughput (requests arriving). Concurrent-request scaling reacts to saturation (requests actively being processed) — it responds faster when requests take a long time to complete, e.g. under CPU pressure.
 
 To trigger scaling faster during a demo, lower `threshold` to `"3"` and `activationThreshold` to `"1"`.
 
@@ -262,7 +299,9 @@ To trigger scaling faster during a demo, lower `threshold` to `"3"` and `activat
 
 ```bash
 kubectl delete testrun demo-load-test-run -n k6-operator --ignore-not-found
+kubectl delete -f manifests/keda/scaledobject-concurrent-requests.yaml --ignore-not-found
 kubectl delete -f manifests/keda/scaledobject-demo-app.yaml
+kubectl delete -f manifests/istio/envoyfilter-active-requests.yaml --ignore-not-found
 kubectl delete -f manifests/demo-app/demo-app.yaml
 kubectl delete --server-side -f downloads/keda-2.16.0.yaml
 kubectl delete --server-side -f downloads/k6-operator-bundle.yaml
