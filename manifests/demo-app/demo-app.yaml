@@ -1,0 +1,101 @@
+---
+# Namespace label for Istio sidecar injection
+# kubectl create namespace demo-app
+# kubectl label namespace demo-app istio-injection=enabled
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-crud-app
+  namespace: demo-app
+  labels:
+    app: demo-crud-app
+    version: v1
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: demo-crud-app
+  template:
+    metadata:
+      labels:
+        app: demo-crud-app
+        version: v1
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port:   "15020"
+        prometheus.io/path:   "/stats/prometheus"
+    spec:
+      containers:
+        - name: demo-crud-app
+          image: <YOUR_ACR>.azurecr.io/demo-crud-app:1.0.0
+          ports:
+            - containerPort: 3000
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-crud-app
+  namespace: demo-app
+  labels:
+    app: demo-crud-app
+spec:
+  selector:
+    app: demo-crud-app
+  ports:
+    - name: http
+      port: 80
+      targetPort: 3000
+  type: ClusterIP
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: demo-crud-app
+  namespace: demo-app
+spec:
+  hosts:
+    - demo-crud-app
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: demo-crud-app
+            port:
+              number: 80
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: demo-crud-app
+  namespace: demo-app
+spec:
+  host: demo-crud-app
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 100
+      http:
+        http1MaxPendingRequests: 100
+        http2MaxRequests: 1000

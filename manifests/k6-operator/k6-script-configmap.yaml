@@ -1,0 +1,9 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Run this command to create the ConfigMap from the load-test.js file:
+#
+#   kubectl create configmap demo-load-test-script \
+#     --from-file=load-test.js=../../k6-scripts/load-test.js \
+#     --namespace k6-operator \
+#     --dry-run=client -o yaml | kubectl apply -f -
+#
+# ─────────────────────────────────────────────────────────────────────────────

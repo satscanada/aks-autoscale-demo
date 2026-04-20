@@ -1,0 +1,62 @@
+---
+# KEDA ScaledObject: scales demo-crud-app based on Istio request rate via Prometheus
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: demo-crud-app-scaledobject
+  namespace: demo-app
+  annotations:
+    scaledobject.keda.sh/transfer-hpa-ownership: "true"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: demo-crud-app
+
+  minReplicaCount: 1
+  maxReplicaCount: 10
+
+  # How often KEDA polls Prometheus (seconds)
+  pollingInterval: 15
+
+  # Seconds to wait after last active trigger before scaling to zero / min
+  cooldownPeriod: 60
+
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 30
+          policies:
+            - type: Pods
+              value: 2
+              periodSeconds: 30
+        scaleDown:
+          stabilizationWindowSeconds: 120
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 60
+
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc.cluster.local:9090
+
+        # Istio request rate — sum of all successful requests to the demo app per second
+        # KEDA will compute: metric_value / (current_replicas) and compare to threshold
+        # Scale out when RPS/pod > 10
+        query: |
+          sum(rate(istio_requests_total{
+            destination_workload="demo-crud-app",
+            destination_workload_namespace="demo-app",
+            response_code!~"5.."
+          }[1m]))
+
+        # Target requests-per-second per replica
+        threshold: "10"
+
+        # Don't activate scaling until total RPS exceeds this value
+        activationThreshold: "5"
+
+        namespace: demo-app

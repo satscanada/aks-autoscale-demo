@@ -1,0 +1,34 @@
+---
+# K6 TestRun — runs the CRUD load test via K6 Operator
+apiVersion: k6.io/v1alpha1
+kind: TestRun
+metadata:
+  name: demo-load-test-run
+  namespace: k6-operator
+spec:
+  # Number of K6 worker pods (parallelism)
+  parallelism: 3
+
+  script:
+    configMap:
+      name: demo-load-test-script
+      file: load-test.js
+
+  # Push K6 metrics to Prometheus remote-write endpoint
+  arguments: >-
+    --out
+    experimental-prometheus-rw=http://prometheus.monitoring.svc.cluster.local:9090/api/v1/write
+
+  runner:
+    env:
+      - name: BASE_URL
+        value: "http://demo-crud-app.demo-app.svc.cluster.local"
+      - name: K6_PROMETHEUS_RW_SERVER_URL
+        value: "http://prometheus.monitoring.svc.cluster.local:9090/api/v1/write"
+    resources:
+      requests:
+        cpu:    "200m"
+        memory: "256Mi"
+      limits:
+        cpu:    "500m"
+        memory: "512Mi"

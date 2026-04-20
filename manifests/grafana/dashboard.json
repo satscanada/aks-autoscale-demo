@@ -1,0 +1,291 @@
+{
+  "__inputs": [],
+  "__requires": [],
+  "annotations": { "list": [] },
+  "description": "AKS Autoscaling Demo — Istio Request Rate, HPA Events, Pod Scale Up/Down",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "title": "📊 Istio — Total Request Rate (RPS)",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "sum by(response_code) (rate(istio_requests_total{destination_workload=\"demo-crud-app\",destination_workload_namespace=\"demo-app\"}[1m]))",
+          "legendFormat": "HTTP {{response_code}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "color": { "mode": "palette-classic" },
+          "custom": { "lineWidth": 2, "fillOpacity": 10 }
+        }
+      },
+      "options": { "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 2,
+      "title": "⏱️ Istio — Request Latency Percentiles (ms)",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(istio_request_duration_milliseconds_bucket{destination_workload=\"demo-crud-app\"}[1m])) by (le))",
+          "legendFormat": "p50", "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(istio_request_duration_milliseconds_bucket{destination_workload=\"demo-crud-app\"}[1m])) by (le))",
+          "legendFormat": "p95", "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(istio_request_duration_milliseconds_bucket{destination_workload=\"demo-crud-app\"}[1m])) by (le))",
+          "legendFormat": "p99", "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": { "lineWidth": 2, "fillOpacity": 5 }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "🎯 KEDA Trigger — RPS vs Scale Threshold",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "sum(rate(istio_requests_total{destination_workload=\"demo-crud-app\",destination_workload_namespace=\"demo-app\",response_code!~\"5..\"}[1m]))",
+          "legendFormat": "Actual RPS (trigger metric)", "refId": "A"
+        },
+        {
+          "expr": "kube_horizontalpodautoscaler_status_current_replicas{horizontalpodautoscaler=~\"keda-hpa-demo-crud.*\"} * 10",
+          "legendFormat": "Scale threshold (replicas × 10)", "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": { "lineWidth": 2, "fillOpacity": 8 }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "🔄 HPA — Desired vs Current vs Max Replicas",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "kube_horizontalpodautoscaler_status_desired_replicas{horizontalpodautoscaler=~\"keda-hpa-demo-crud.*\"}",
+          "legendFormat": "HPA Desired", "refId": "A"
+        },
+        {
+          "expr": "kube_horizontalpodautoscaler_status_current_replicas{horizontalpodautoscaler=~\"keda-hpa-demo-crud.*\"}",
+          "legendFormat": "HPA Current", "refId": "B"
+        },
+        {
+          "expr": "kube_horizontalpodautoscaler_spec_max_replicas{horizontalpodautoscaler=~\"keda-hpa-demo-crud.*\"}",
+          "legendFormat": "HPA Max", "refId": "C"
+        },
+        {
+          "expr": "kube_horizontalpodautoscaler_spec_min_replicas{horizontalpodautoscaler=~\"keda-hpa-demo-crud.*\"}",
+          "legendFormat": "HPA Min", "refId": "D"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "lineWidth": 2, "fillOpacity": 10 },
+          "min": 0
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "🟢 Running Pods",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 16, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "expr": "count(kube_pod_status_phase{namespace=\"demo-app\",pod=~\"demo-crud-app.*\",phase=\"Running\"})",
+        "refId": "A"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "green",  "value": null },
+            { "color": "yellow", "value": 4 },
+            { "color": "red",    "value": 8 }
+          ]}
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "📈 Current RPS",
+      "type": "stat",
+      "gridPos": { "x": 4, "y": 16, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "expr": "sum(rate(istio_requests_total{destination_workload=\"demo-crud-app\",destination_workload_namespace=\"demo-app\"}[1m]))",
+        "refId": "A"
+      }],
+      "fieldConfig": {
+        "defaults": { "unit": "reqps", "decimals": 2 }
+      }
+    },
+    {
+      "id": 7,
+      "title": "❌ 5xx Error Rate",
+      "type": "stat",
+      "gridPos": { "x": 8, "y": 16, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "expr": "sum(rate(istio_requests_total{destination_workload=\"demo-crud-app\",response_code=~\"5..\"}[1m])) / sum(rate(istio_requests_total{destination_workload=\"demo-crud-app\"}[1m]))",
+        "refId": "A"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "green",  "value": null },
+            { "color": "yellow", "value": 0.01 },
+            { "color": "red",    "value": 0.05 }
+          ]}
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "⚡ p95 Latency",
+      "type": "stat",
+      "gridPos": { "x": 12, "y": 16, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "expr": "histogram_quantile(0.95, sum(rate(istio_request_duration_milliseconds_bucket{destination_workload=\"demo-crud-app\"}[1m])) by (le))",
+        "refId": "A"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "green",  "value": null },
+            { "color": "yellow", "value": 200 },
+            { "color": "red",    "value": 500 }
+          ]}
+        }
+      }
+    },
+    {
+      "id": 9,
+      "title": "🔼 Scale-Up Events (replica count increases)",
+      "type": "timeseries",
+      "gridPos": { "x": 16, "y": 16, "w": 8, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "expr": "clamp_min(delta(kube_deployment_status_replicas{namespace=\"demo-app\",deployment=\"demo-crud-app\"}[2m]), 0)",
+        "legendFormat": "Scale-Up Delta", "refId": "A"
+      }],
+      "fieldConfig": {
+        "defaults": { "unit": "short", "color": { "fixedColor": "green", "mode": "fixed" } }
+      }
+    },
+    {
+      "id": 10,
+      "title": "📦 Pod Scale Timeline — Up & Down",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 20, "w": 24, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "kube_deployment_status_replicas{namespace=\"demo-app\",deployment=\"demo-crud-app\"}",
+          "legendFormat": "Total Replicas", "refId": "A"
+        },
+        {
+          "expr": "kube_deployment_status_replicas_available{namespace=\"demo-app\",deployment=\"demo-crud-app\"}",
+          "legendFormat": "Available Replicas", "refId": "B"
+        },
+        {
+          "expr": "kube_deployment_status_replicas_ready{namespace=\"demo-app\",deployment=\"demo-crud-app\"}",
+          "legendFormat": "Ready Replicas", "refId": "C"
+        },
+        {
+          "expr": "kube_deployment_status_replicas_updated{namespace=\"demo-app\",deployment=\"demo-crud-app\"}",
+          "legendFormat": "Updated Replicas", "refId": "D"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": { "lineWidth": 2, "fillOpacity": 15, "spanNulls": true }
+        }
+      },
+      "options": {
+        "tooltip": { "mode": "multi" },
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max", "min"] }
+      }
+    },
+    {
+      "id": 11,
+      "title": "🌐 Istio — Requests by HTTP Method",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 29, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "expr": "sum by(request_method) (rate(istio_requests_total{destination_workload=\"demo-crud-app\"}[1m]))",
+        "legendFormat": "{{request_method}}", "refId": "A"
+      }],
+      "fieldConfig": {
+        "defaults": { "unit": "reqps" }
+      }
+    },
+    {
+      "id": 12,
+      "title": "📡 K6 — Virtual Users Active",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 29, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "k6_vus",
+          "legendFormat": "Active VUs", "refId": "A"
+        },
+        {
+          "expr": "k6_http_reqs_total",
+          "legendFormat": "Total HTTP Requests", "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "short" }
+      }
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": ["aks", "autoscaling", "istio", "keda", "k6"],
+  "templating": { "list": [] },
+  "time": { "from": "now-30m", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "AKS Autoscaling Demo — Istio + KEDA + K6",
+  "uid": "aks-autoscale-demo-v1",
+  "version": 1
+}
